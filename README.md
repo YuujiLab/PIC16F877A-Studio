@@ -4,6 +4,8 @@
 
 Live Application: **[pic16.yuujilab.com](https://pic16.yuujilab.com)**
 
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/H8Q5274U1R)
+
 ## 1. Overview
 
 This repository contains the cycle-accurate hardware emulator, two-pass MPASM assembler, and interactive visual circuit simulator for the **Microchip PIC16F877A** 8-bit mid-range microcontroller.
