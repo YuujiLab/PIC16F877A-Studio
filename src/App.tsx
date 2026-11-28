@@ -69,18 +69,89 @@ START:
         END
 `;
 
+const DRAFT_STORAGE_KEY = 'pic16_draft_v1';
+const DRAFT_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours
+
+interface SavedDraft {
+  code: string;
+  selectedExample: string;
+  savedAt: number;
+}
+
+function loadSavedDraft(): SavedDraft | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedDraft>;
+    if (typeof parsed.code !== 'string' || typeof parsed.savedAt !== 'number') {
+      window.localStorage.removeItem(DRAFT_STORAGE_KEY);
+      return null;
+    }
+    if (Date.now() - parsed.savedAt >= DRAFT_TTL_MS) {
+      window.localStorage.removeItem(DRAFT_STORAGE_KEY);
+      return null;
+    }
+    return {
+      code: parsed.code,
+      selectedExample: typeof parsed.selectedExample === 'string' ? parsed.selectedExample : '',
+      savedAt: parsed.savedAt
+    };
+  } catch {
+    return null;
+  }
+}
+
+function persistDraft(code: string, selectedExample: string): number | null {
+  if (typeof window === 'undefined') return null;
+  const savedAt = Date.now();
+  try {
+    const payload: SavedDraft = { code, selectedExample, savedAt };
+    window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(payload));
+    return savedAt;
+  } catch {
+    return null;
+  }
+}
+
+function clearSavedDraft(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(DRAFT_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function formatLastEdit(ts: number): string {
+  const date = new Date(ts);
+  const now = new Date();
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (sameDay) {
+    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  return date.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
 export default function App() {
   const [cpu] = useState(() => new PIC16F877A());
   const [asm] = useState(() => new Assembler());
 
-  const [sourceCode, setSourceCode] = useState(EXAMPLES["06_course_blink.asm"]);
+  const [initialDraft] = useState<SavedDraft | null>(() => loadSavedDraft());
+  const [sourceCode, setSourceCode] = useState(initialDraft ? initialDraft.code : NEW_FILE_TEMPLATE);
   const [lastAssembledCode, setLastAssembledCode] = useState<string | null>(null);
-  const [selectedExample, setSelectedExample] = useState("06_course_blink.asm");
+  const [selectedExample, setSelectedExample] = useState(initialDraft ? initialDraft.selectedExample : "");
+  const [lastSavedAt, setLastSavedAt] = useState<number | null>(initialDraft ? initialDraft.savedAt : null);
   const [speedHz, setSpeedHz] = useState(500000); // 500 kHz default (Real-Time 4MHz)
   const [isRunning, setIsRunning] = useState(false);
   const [consoleLogs, setConsoleLogs] = useState<string[]>([]);
   const [codeMap, setCodeMap] = useState<Record<number, number>>({});
   const [openMenu, setOpenMenu] = useState<MenuKey | null>(null);
+  const isFirstMountRef = useRef(true);
+  const hasDraftActivityRef = useRef(Boolean(initialDraft));
 
   // Mobile viewport state & tab switching
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth < 860);
@@ -210,8 +281,43 @@ export default function App() {
     handleAssemble(sourceCode);
   }, []);
 
+  const saveDraftNow = useCallback((code = sourceCode, example = selectedExample) => {
+    hasDraftActivityRef.current = true;
+    const savedAt = persistDraft(code, example);
+    if (savedAt !== null) {
+      setLastSavedAt(savedAt);
+    }
+  }, [sourceCode, selectedExample]);
+
+  // Auto-save draft on code changes (debounced) and flush on page unload
+  useEffect(() => {
+    if (isFirstMountRef.current) {
+      isFirstMountRef.current = false;
+      return;
+    }
+    hasDraftActivityRef.current = true;
+    const timer = setTimeout(() => {
+      const savedAt = persistDraft(sourceCode, selectedExample);
+      if (savedAt !== null) {
+        setLastSavedAt(savedAt);
+      }
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [sourceCode, selectedExample]);
+
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      if (hasDraftActivityRef.current) {
+        persistDraft(sourceCode, selectedExample);
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [sourceCode, selectedExample]);
+
   // Step 1 instruction (auto-assembles if code was modified)
   const handleStep = () => {
+    saveDraftNow();
     if (isDirty || !Object.keys(codeMap).length) {
       if (!handleAssemble()) return;
     }
@@ -221,6 +327,7 @@ export default function App() {
 
   // Reset CPU (re-assembles if modified, resets PC to 0)
   const handleReset = () => {
+    saveDraftNow();
     setIsRunning(false);
     if (isDirty || !Object.keys(codeMap).length) {
       if (!handleAssemble()) return;
@@ -235,6 +342,7 @@ export default function App() {
     if (isRunning) {
       setIsRunning(false);
     } else {
+      saveDraftNow();
       if (isDirty || !Object.keys(codeMap).length) {
         if (!handleAssemble()) return;
       }
@@ -274,6 +382,7 @@ export default function App() {
 
   // Export Intel HEX
   const handleExportHex = useCallback(() => {
+    saveDraftNow();
     if (isDirty || !Object.keys(codeMap).length) {
       if (!handleAssemble()) return;
     }
@@ -281,12 +390,13 @@ export default function App() {
     const blob = new Blob([hex], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
+    const baseName = selectedExample ? selectedExample.replace(/\.asm$/i, '') : 'main';
     a.href = url;
-    a.download = 'program.hex';
+    a.download = `${baseName}.hex`;
     a.click();
     URL.revokeObjectURL(url);
     setConsoleLogs(prev => [...prev, `[HEX] Exported Intel HEX file successfully.`]);
-  }, [isDirty, codeMap, handleAssemble, asm]);
+  }, [isDirty, codeMap, handleAssemble, asm, saveDraftNow]);
 
   // Handle Example Selection
   const handleSelectExample = (name: string) => {
@@ -296,6 +406,7 @@ export default function App() {
       const code = EXAMPLES[name];
       setSourceCode(code);
       handleAssemble(code);
+      saveDraftNow(code, name);
     }
   };
 
@@ -305,12 +416,16 @@ export default function App() {
     setSelectedExample('');
     setSourceCode(NEW_FILE_TEMPLATE);
     handleAssemble(NEW_FILE_TEMPLATE);
+    hasDraftActivityRef.current = false;
+    clearSavedDraft();
+    setLastSavedAt(null);
     setConsoleLogs(prev => [...prev, `[NEW] Created new PIC16F877A assembly file.`]);
   };
 
   // Save Source Code as Text
   const handleSaveSourceText = useCallback(() => {
-    const baseName = selectedExample ? selectedExample.replace(/\.asm$/i, '') : 'program';
+    saveDraftNow();
+    const baseName = selectedExample ? selectedExample.replace(/\.asm$/i, '') : 'main';
     const fileName = `${baseName}.txt`;
     const blob = new Blob([sourceCode], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -320,7 +435,7 @@ export default function App() {
     a.click();
     URL.revokeObjectURL(url);
     setConsoleLogs(prev => [...prev, `[SAVE] Saved source code as ${fileName}.`]);
-  }, [sourceCode, selectedExample]);
+  }, [sourceCode, selectedExample, saveDraftNow]);
 
   // Intercept Ctrl+S / Cmd+S (save source) and Ctrl+E / Cmd+E (export HEX)
   useEffect(() => {
@@ -754,7 +869,7 @@ export default function App() {
         {/* Active Demo & Speed Indicator */}
         <div className="hide-on-mobile" style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '11px', color: 'var(--fg-muted)' }}>
           <span>
-            {DEMO_ITEMS.find(d => d.id === selectedExample)?.shortLabel ?? 'Untitled.asm'}
+            {DEMO_ITEMS.find(d => d.id === selectedExample)?.shortLabel ?? 'main.asm'}
           </span>
           <span style={{ opacity: 0.4 }}>•</span>
           <span style={{ color: 'var(--accent-yellow)' }}>
@@ -902,6 +1017,24 @@ export default function App() {
                     </>
                   )}
                 </span>
+                {lastSavedAt !== null && (
+                  <span
+                    title={`Draft auto-saved (expires after 4 hours): ${new Date(lastSavedAt).toLocaleString()}`}
+                    style={{
+                      fontSize: '10px',
+                      color: 'var(--fg-muted)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis'
+                    }}
+                  >
+                    <Clock size={10} style={{ flexShrink: 0 }} />
+                    <span>Last edit: {formatLastEdit(lastSavedAt)}</span>
+                  </span>
+                )}
               </div>
               <span className="hide-on-mobile" style={{ color: 'var(--fg-muted)', fontSize: '10px' }}>Tab key = 4 spaces</span>
             </div>

@@ -199,6 +199,10 @@ export class Assembler {
                 }
             }
 
+            if (label && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(label)) {
+                throw new AssemblerError(`Invalid label or instruction '${firstToken}'`, lineNum, rawLine);
+            }
+
             if (remainingTokens.length > 0) {
                 mnemonic = remainingTokens[0].toUpperCase();
                 const idx = clean.indexOf(remainingTokens[0]);
@@ -258,6 +262,20 @@ export class Assembler {
             } catch (e: any) {
                 throw new AssemblerError(e.message, lineNum, rawLine);
             }
+        }
+
+        if (Object.keys(this.code).length === 0) {
+            const firstCodeIdx = rawLines.findIndex(l => {
+                const trimmed = l.split(';')[0].split('//')[0].trim();
+                return trimmed.length > 0;
+            });
+            const errLineNum = firstCodeIdx >= 0 ? firstCodeIdx + 1 : 1;
+            const errLineText = firstCodeIdx >= 0 ? rawLines[firstCodeIdx] : '';
+            throw new AssemblerError(
+                'No executable instructions found (0 words generated). Indent instructions or check syntax.',
+                errLineNum,
+                errLineText
+            );
         }
 
         return this.code;
