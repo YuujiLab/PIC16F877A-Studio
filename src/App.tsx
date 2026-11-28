@@ -9,6 +9,8 @@ import {
   BookOpen,
   Gauge,
   FileCode,
+  FilePlus,
+  FileText,
   Terminal,
   Trash2,
   Globe,
@@ -20,11 +22,52 @@ import {
   Clock,
   CheckCircle2,
   AlertCircle,
-  ChevronRight
+  ChevronRight,
+  ChevronDown,
+  Check,
+  Undo2,
+  Redo2,
+  Scissors,
+  Copy,
+  Clipboard
 } from 'lucide-react';
 import { PIC16F877A } from './core/pic16_cpu';
 import { Assembler, AssemblerError } from './core/pic16_asm';
 import { EXAMPLES } from './core/examples';
+
+type MenuKey = 'file' | 'edit' | 'demo' | 'speed';
+
+const DEMO_ITEMS = [
+  { id: '01_blink.asm', label: 'Blink.asm (LED Blink)', shortLabel: 'Blink.asm' },
+  { id: '02_counter.asm', label: 'Counter.asm (8-bit Binary Counter)', shortLabel: 'Counter.asm' },
+  { id: '03_chaser.asm', label: 'Chaser.asm (Knight Rider Chaser)', shortLabel: 'Chaser.asm' },
+  { id: '04_button_led.asm', label: 'Button_LED.asm (Push Button Input)', shortLabel: 'Button_LED.asm' },
+  { id: '06_course_blink.asm', label: 'Slow_Blink.asm (Slow 500ms Blink)', shortLabel: 'Slow_Blink.asm' },
+];
+
+const SPEED_ITEMS = [
+  { hz: 10, label: '10 Hz (Slow)', shortLabel: '10 Hz' },
+  { hz: 60, label: '60 Hz (Trace)', shortLabel: '60 Hz' },
+  { hz: 500, label: '500 Hz (Fast)', shortLabel: '500 Hz' },
+  { hz: 10000, label: '10 kHz (High)', shortLabel: '10 kHz' },
+  { hz: 500000, label: '500 kHz (4MHz Real-Time)', shortLabel: '500 kHz' },
+  { hz: 1000000, label: '1 MHz (Turbo)', shortLabel: '1 MHz' },
+];
+
+const NEW_FILE_TEMPLATE = `; PIC16F877A Assembly Source File
+
+        LIST        p=16F877A
+        #include    <p16f877a.inc>
+
+        ORG         0x0000          ; Reset vector
+        GOTO        START
+
+START:
+        ; Your code goes here
+        GOTO        START
+
+        END
+`;
 
 export default function App() {
   const [cpu] = useState(() => new PIC16F877A());
@@ -37,6 +80,7 @@ export default function App() {
   const [isRunning, setIsRunning] = useState(false);
   const [consoleLogs, setConsoleLogs] = useState<string[]>([]);
   const [codeMap, setCodeMap] = useState<Record<number, number>>({});
+  const [openMenu, setOpenMenu] = useState<MenuKey | null>(null);
 
   // Mobile viewport state & tab switching
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth < 860);
@@ -69,7 +113,25 @@ export default function App() {
 
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const lineNumbersRef = useRef<HTMLDivElement>(null);
+  const menuBarRef = useRef<HTMLDivElement>(null);
   const runTimerRef = useRef<any>(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (menuBarRef.current && !menuBarRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenu(null);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
 
   // Check if current editor code differs from what is assembled in CPU
   const isDirty = sourceCode !== lastAssembledCode;
@@ -211,7 +273,7 @@ export default function App() {
   }, [isRunning, speedHz, cpu, refreshUi]);
 
   // Export Intel HEX
-  const handleExportHex = () => {
+  const handleExportHex = useCallback(() => {
     if (isDirty || !Object.keys(codeMap).length) {
       if (!handleAssemble()) return;
     }
@@ -224,7 +286,7 @@ export default function App() {
     a.click();
     URL.revokeObjectURL(url);
     setConsoleLogs(prev => [...prev, `[HEX] Exported Intel HEX file successfully.`]);
-  };
+  }, [isDirty, codeMap, handleAssemble, asm]);
 
   // Handle Example Selection
   const handleSelectExample = (name: string) => {
@@ -234,6 +296,102 @@ export default function App() {
       const code = EXAMPLES[name];
       setSourceCode(code);
       handleAssemble(code);
+    }
+  };
+
+  // New File
+  const handleNewFile = () => {
+    setIsRunning(false);
+    setSelectedExample('');
+    setSourceCode(NEW_FILE_TEMPLATE);
+    handleAssemble(NEW_FILE_TEMPLATE);
+    setConsoleLogs(prev => [...prev, `[NEW] Created new PIC16F877A assembly file.`]);
+  };
+
+  // Save Source Code as Text
+  const handleSaveSourceText = useCallback(() => {
+    const baseName = selectedExample ? selectedExample.replace(/\.asm$/i, '') : 'program';
+    const fileName = `${baseName}.txt`;
+    const blob = new Blob([sourceCode], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    a.click();
+    URL.revokeObjectURL(url);
+    setConsoleLogs(prev => [...prev, `[SAVE] Saved source code as ${fileName}.`]);
+  }, [sourceCode, selectedExample]);
+
+  // Intercept Ctrl+S / Cmd+S (save source) and Ctrl+E / Cmd+E (export HEX)
+  useEffect(() => {
+    const handleFileShortcuts = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const key = e.key.toLowerCase();
+      if (key === 's') {
+        e.preventDefault();
+        handleSaveSourceText();
+      } else if (key === 'e') {
+        e.preventDefault();
+        handleExportHex();
+      }
+    };
+    window.addEventListener('keydown', handleFileShortcuts);
+    return () => window.removeEventListener('keydown', handleFileShortcuts);
+  }, [handleSaveSourceText, handleExportHex]);
+
+  // Edit Menu Actions
+  const handleEditAction = async (action: 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll') => {
+    const el = editorRef.current;
+    if (!el) return;
+    el.focus();
+
+    if (action === 'selectAll') {
+      el.select();
+      return;
+    }
+
+    if (action === 'undo' || action === 'redo') {
+      document.execCommand(action);
+      return;
+    }
+
+    const start = el.selectionStart ?? 0;
+    const end = el.selectionEnd ?? 0;
+    const selected = sourceCode.slice(start, end);
+
+    if (action === 'copy') {
+      if (selected) {
+        await navigator.clipboard?.writeText(selected).catch(() => document.execCommand('copy'));
+      }
+      return;
+    }
+
+    if (action === 'cut') {
+      if (selected) {
+        await navigator.clipboard?.writeText(selected).catch(() => document.execCommand('cut'));
+        const next = sourceCode.slice(0, start) + sourceCode.slice(end);
+        setSourceCode(next);
+        requestAnimationFrame(() => {
+          el.setSelectionRange(start, start);
+        });
+      }
+      return;
+    }
+
+    if (action === 'paste') {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (text !== undefined) {
+          const next = sourceCode.slice(0, start) + text + sourceCode.slice(end);
+          setSourceCode(next);
+          const nextPos = start + text.length;
+          requestAnimationFrame(() => {
+            el.setSelectionRange(nextPos, nextPos);
+          });
+        }
+      } catch {
+        setConsoleLogs(prev => [...prev, `[EDIT] Clipboard paste blocked by browser. Use Ctrl+V inside the editor.`]);
+      }
     }
   };
 
@@ -267,12 +425,11 @@ export default function App() {
         height: '46px', flexShrink: 0
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-          <div style={{
-            background: 'linear-gradient(135deg, #0ea5e9, #a855f7)', color: 'white',
-            fontWeight: 800, fontSize: '11px', padding: '3px 8px', borderRadius: '5px', letterSpacing: '0.8px', flexShrink: 0
-          }}>
-            YUUJI LAB
-          </div>
+          <img
+            src="/YuujiLab.svg"
+            alt="Yuuji Lab"
+            style={{ height: '24px', width: 'auto', display: 'block', flexShrink: 0 }}
+          />
           <img
             src="/processor-icon.svg"
             alt="PIC16F877A Icon"
@@ -323,136 +480,338 @@ export default function App() {
         </div>
       </header>
 
-      {/* Action Toolbar (2-Row Static Layout) */}
+      {/* IDE Menu Bar (File, Edit, Demo, Speed) */}
+      <div
+        ref={menuBarRef}
+        style={{
+          background: 'var(--bg-panel)',
+          borderBottom: '1px solid var(--border)',
+          padding: '3px 10px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '8px',
+          flexShrink: 0,
+          position: 'relative',
+          zIndex: 50
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
+          {/* File Menu */}
+          <div style={{ position: 'relative' }}>
+            <button
+              onClick={() => setOpenMenu(openMenu === 'file' ? null : 'file')}
+              onMouseEnter={() => { if (openMenu) setOpenMenu('file'); }}
+              style={{
+                background: openMenu === 'file' ? 'var(--bg-card)' : 'transparent',
+                color: openMenu === 'file' ? '#ffffff' : 'var(--fg-main)',
+                border: 'none', borderRadius: '4px', padding: '4px 9px', fontSize: '12px', fontWeight: 500,
+                cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px'
+              }}
+            >
+              <span>File</span>
+              <ChevronDown size={11} style={{ opacity: 0.65 }} />
+            </button>
+            {openMenu === 'file' && (
+              <div style={{
+                position: 'absolute', top: 'calc(100% + 2px)', left: 0, minWidth: '260px',
+                background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: '6px',
+                boxShadow: '0 8px 24px rgba(0, 0, 0, 0.45)', padding: '4px', zIndex: 100
+              }}>
+                <button
+                  onClick={() => { handleNewFile(); setOpenMenu(null); }}
+                  style={{
+                    width: '100%', background: 'transparent', color: 'var(--fg-main)', border: 'none',
+                    borderRadius: '4px', padding: '6px 10px', fontSize: '12px', cursor: 'pointer',
+                    display: 'flex', alignItems: 'center', gap: '8px', textAlign: 'left', whiteSpace: 'nowrap'
+                  }}
+                  onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.08)'; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+                >
+                  <FilePlus size={13} style={{ color: 'var(--accent-blue)' }} />
+                  <span>New</span>
+                </button>
+                <div style={{ height: '1px', background: 'var(--border)', margin: '4px 0' }} />
+                <button
+                  onClick={() => { handleSaveSourceText(); setOpenMenu(null); }}
+                  style={{
+                    width: '100%', background: 'transparent', color: 'var(--fg-main)', border: 'none',
+                    borderRadius: '4px', padding: '6px 10px', fontSize: '12px', cursor: 'pointer',
+                    display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px', textAlign: 'left', whiteSpace: 'nowrap'
+                  }}
+                  onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.08)'; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+                >
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <FileText size={13} style={{ color: 'var(--accent-green)' }} />
+                    <span>Save Source as Text (.txt)</span>
+                  </span>
+                  <span style={{ fontSize: '10px', color: 'var(--fg-muted)' }}>Ctrl+S</span>
+                </button>
+                <button
+                  onClick={() => { handleExportHex(); setOpenMenu(null); }}
+                  style={{
+                    width: '100%', background: 'transparent', color: 'var(--fg-main)', border: 'none',
+                    borderRadius: '4px', padding: '6px 10px', fontSize: '12px', cursor: 'pointer',
+                    display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px', textAlign: 'left', whiteSpace: 'nowrap'
+                  }}
+                  onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.08)'; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+                >
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <Download size={13} style={{ color: 'var(--accent-purple)' }} />
+                    <span>Export HEX (.hex)</span>
+                  </span>
+                  <span style={{ fontSize: '10px', color: 'var(--fg-muted)' }}>Ctrl+E</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Edit Menu */}
+          <div style={{ position: 'relative' }}>
+            <button
+              onClick={() => setOpenMenu(openMenu === 'edit' ? null : 'edit')}
+              onMouseEnter={() => { if (openMenu) setOpenMenu('edit'); }}
+              style={{
+                background: openMenu === 'edit' ? 'var(--bg-card)' : 'transparent',
+                color: openMenu === 'edit' ? '#ffffff' : 'var(--fg-main)',
+                border: 'none', borderRadius: '4px', padding: '4px 9px', fontSize: '12px', fontWeight: 500,
+                cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px'
+              }}
+            >
+              <span>Edit</span>
+              <ChevronDown size={11} style={{ opacity: 0.65 }} />
+            </button>
+            {openMenu === 'edit' && (
+              <div style={{
+                position: 'absolute', top: 'calc(100% + 2px)', left: 0, minWidth: '190px',
+                background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: '6px',
+                boxShadow: '0 8px 24px rgba(0, 0, 0, 0.45)', padding: '4px', zIndex: 100
+              }}>
+                {[
+                  { key: 'undo' as const, label: 'Undo', shortcut: 'Ctrl+Z', icon: <Undo2 size={13} /> },
+                  { key: 'redo' as const, label: 'Redo', shortcut: 'Ctrl+Y', icon: <Redo2 size={13} /> },
+                ].map(item => (
+                  <button
+                    key={item.key}
+                    onClick={() => { handleEditAction(item.key); setOpenMenu(null); }}
+                    style={{
+                      width: '100%', background: 'transparent', color: 'var(--fg-main)', border: 'none',
+                      borderRadius: '4px', padding: '6px 10px', fontSize: '12px', cursor: 'pointer',
+                      display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', textAlign: 'left'
+                    }}
+                    onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.08)'; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+                  >
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      {item.icon}
+                      <span>{item.label}</span>
+                    </span>
+                    <span style={{ fontSize: '10px', color: 'var(--fg-muted)' }}>{item.shortcut}</span>
+                  </button>
+                ))}
+                <div style={{ height: '1px', background: 'var(--border)', margin: '4px 0' }} />
+                {[
+                  { key: 'cut' as const, label: 'Cut', shortcut: 'Ctrl+X', icon: <Scissors size={13} /> },
+                  { key: 'copy' as const, label: 'Copy', shortcut: 'Ctrl+C', icon: <Copy size={13} /> },
+                  { key: 'paste' as const, label: 'Paste', shortcut: 'Ctrl+V', icon: <Clipboard size={13} /> },
+                ].map(item => (
+                  <button
+                    key={item.key}
+                    onClick={() => { handleEditAction(item.key); setOpenMenu(null); }}
+                    style={{
+                      width: '100%', background: 'transparent', color: 'var(--fg-main)', border: 'none',
+                      borderRadius: '4px', padding: '6px 10px', fontSize: '12px', cursor: 'pointer',
+                      display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', textAlign: 'left'
+                    }}
+                    onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.08)'; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+                  >
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      {item.icon}
+                      <span>{item.label}</span>
+                    </span>
+                    <span style={{ fontSize: '10px', color: 'var(--fg-muted)' }}>{item.shortcut}</span>
+                  </button>
+                ))}
+                <div style={{ height: '1px', background: 'var(--border)', margin: '4px 0' }} />
+                <button
+                  onClick={() => { handleEditAction('selectAll'); setOpenMenu(null); }}
+                  style={{
+                    width: '100%', background: 'transparent', color: 'var(--fg-main)', border: 'none',
+                    borderRadius: '4px', padding: '6px 10px', fontSize: '12px', cursor: 'pointer',
+                    display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', textAlign: 'left'
+                  }}
+                  onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.08)'; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+                >
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <FileCode size={13} />
+                    <span>Select All</span>
+                  </span>
+                  <span style={{ fontSize: '10px', color: 'var(--fg-muted)' }}>Ctrl+A</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Demo Menu */}
+          <div style={{ position: 'relative' }}>
+            <button
+              onClick={() => setOpenMenu(openMenu === 'demo' ? null : 'demo')}
+              onMouseEnter={() => { if (openMenu) setOpenMenu('demo'); }}
+              style={{
+                background: openMenu === 'demo' ? 'var(--bg-card)' : 'transparent',
+                color: openMenu === 'demo' ? '#ffffff' : 'var(--fg-main)',
+                border: 'none', borderRadius: '4px', padding: '4px 9px', fontSize: '12px', fontWeight: 500,
+                cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px'
+              }}
+            >
+              <BookOpen size={12} style={{ color: 'var(--accent-blue)' }} />
+              <span>Demo</span>
+              <ChevronDown size={11} style={{ opacity: 0.65 }} />
+            </button>
+            {openMenu === 'demo' && (
+              <div style={{
+                position: 'absolute', top: 'calc(100% + 2px)', left: 0, minWidth: '250px',
+                background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: '6px',
+                boxShadow: '0 8px 24px rgba(0, 0, 0, 0.45)', padding: '4px', zIndex: 100
+              }}>
+                {DEMO_ITEMS.map(item => {
+                  const active = selectedExample === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => { handleSelectExample(item.id); setOpenMenu(null); }}
+                      style={{
+                        width: '100%',
+                        background: active ? 'rgba(14, 165, 233, 0.15)' : 'transparent',
+                        color: active ? '#ffffff' : 'var(--fg-main)',
+                        border: 'none', borderRadius: '4px', padding: '6px 10px', fontSize: '12px', cursor: 'pointer',
+                        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', textAlign: 'left'
+                      }}
+                      onMouseEnter={(e) => { if (!active) e.currentTarget.style.background = 'rgba(255,255,255,0.08)'; }}
+                      onMouseLeave={(e) => { if (!active) e.currentTarget.style.background = 'transparent'; }}
+                    >
+                      <span>{item.label}</span>
+                      {active && <Check size={13} style={{ color: 'var(--accent-blue)', flexShrink: 0 }} />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Speed Menu */}
+          <div style={{ position: 'relative' }}>
+            <button
+              onClick={() => setOpenMenu(openMenu === 'speed' ? null : 'speed')}
+              onMouseEnter={() => { if (openMenu) setOpenMenu('speed'); }}
+              style={{
+                background: openMenu === 'speed' ? 'var(--bg-card)' : 'transparent',
+                color: openMenu === 'speed' ? '#ffffff' : 'var(--fg-main)',
+                border: 'none', borderRadius: '4px', padding: '4px 9px', fontSize: '12px', fontWeight: 500,
+                cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px'
+              }}
+            >
+              <Gauge size={12} style={{ color: 'var(--accent-yellow)' }} />
+              <span>Speed</span>
+              <ChevronDown size={11} style={{ opacity: 0.65 }} />
+            </button>
+            {openMenu === 'speed' && (
+              <div style={{
+                position: 'absolute', top: 'calc(100% + 2px)', left: 0, minWidth: '215px',
+                background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: '6px',
+                boxShadow: '0 8px 24px rgba(0, 0, 0, 0.45)', padding: '4px', zIndex: 100
+              }}>
+                {SPEED_ITEMS.map(item => {
+                  const active = speedHz === item.hz;
+                  return (
+                    <button
+                      key={item.hz}
+                      onClick={() => { setSpeedHz(item.hz); setOpenMenu(null); }}
+                      style={{
+                        width: '100%',
+                        background: active ? 'rgba(245, 158, 11, 0.15)' : 'transparent',
+                        color: active ? '#ffffff' : 'var(--fg-main)',
+                        border: 'none', borderRadius: '4px', padding: '6px 10px', fontSize: '12px', cursor: 'pointer',
+                        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', textAlign: 'left'
+                      }}
+                      onMouseEnter={(e) => { if (!active) e.currentTarget.style.background = 'rgba(255,255,255,0.08)'; }}
+                      onMouseLeave={(e) => { if (!active) e.currentTarget.style.background = 'transparent'; }}
+                    >
+                      <span>{item.label}</span>
+                      {active && <Check size={13} style={{ color: 'var(--accent-yellow)', flexShrink: 0 }} />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Active Demo & Speed Indicator */}
+        <div className="hide-on-mobile" style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '11px', color: 'var(--fg-muted)' }}>
+          <span>
+            {DEMO_ITEMS.find(d => d.id === selectedExample)?.shortLabel ?? 'Untitled.asm'}
+          </span>
+          <span style={{ opacity: 0.4 }}>•</span>
+          <span style={{ color: 'var(--accent-yellow)' }}>
+            {SPEED_ITEMS.find(s => s.hz === speedHz)?.shortLabel ?? `${speedHz} Hz`}
+          </span>
+        </div>
+      </div>
+
+      {/* Action Toolbar (Execution Controls) */}
       <div style={{
         background: 'var(--bg-card)', borderBottom: '1px solid var(--border)',
-        padding: '6px 10px', display: 'flex', flexDirection: 'column', gap: '6px', flexShrink: 0
+        padding: '6px 10px', display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0
       }}>
-        {/* Row 1: Execution Actions */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', width: '100%' }}>
-          {/* Run / Pause */}
-          <button
-            onClick={toggleRun}
-            style={{
-              flex: 1, minWidth: 0,
-              background: isRunning ? '#d97706' : '#059669', color: 'white', border: 'none',
-              borderRadius: '5px', fontSize: '11.5px', fontWeight: 600, padding: '7px 4px', cursor: 'pointer',
-              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px'
-            }}
-            title={isRunning ? "Pause execution" : "Run simulation (auto-assembles if modified)"}
-          >
-            {isRunning ? <Pause size={13} fill="currentColor" /> : <Play size={13} fill="currentColor" />}
-            <span>{isRunning ? 'Pause' : 'Run'}</span>
-          </button>
+        {/* Run / Pause */}
+        <button
+          onClick={toggleRun}
+          style={{
+            flex: 1, minWidth: 0,
+            background: isRunning ? '#d97706' : '#059669', color: 'white', border: 'none',
+            borderRadius: '5px', fontSize: '11.5px', fontWeight: 600, padding: '7px 4px', cursor: 'pointer',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px'
+          }}
+          title={isRunning ? "Pause execution" : "Run simulation (auto-assembles if modified)"}
+        >
+          {isRunning ? <Pause size={13} fill="currentColor" /> : <Play size={13} fill="currentColor" />}
+          <span>{isRunning ? 'Pause' : 'Run'}</span>
+        </button>
 
-          {/* Step */}
-          <button
-            onClick={handleStep}
-            style={{
-              flex: 1, minWidth: 0,
-              background: '#0284c7', color: 'white', border: 'none', borderRadius: '5px',
-              fontSize: '11.5px', fontWeight: 600, padding: '7px 4px', cursor: 'pointer',
-              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px'
-            }}
-            title="Step one instruction (auto-assembles if modified)"
-          >
-            <StepForward size={13} />
-            <span>Step</span>
-          </button>
+        {/* Step */}
+        <button
+          onClick={handleStep}
+          style={{
+            flex: 1, minWidth: 0,
+            background: '#0284c7', color: 'white', border: 'none', borderRadius: '5px',
+            fontSize: '11.5px', fontWeight: 600, padding: '7px 4px', cursor: 'pointer',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px'
+          }}
+          title="Step one instruction (auto-assembles if modified)"
+        >
+          <StepForward size={13} />
+          <span>Step</span>
+        </button>
 
-          {/* Reset */}
-          <button
-            onClick={handleReset}
-            style={{
-              flex: 1, minWidth: 0,
-              background: '#4b5563', color: 'white', border: 'none', borderRadius: '5px',
-              fontSize: '11.5px', fontWeight: 600, padding: '7px 4px', cursor: 'pointer',
-              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px'
-            }}
-            title="Reset CPU to PC=0x0000"
-          >
-            <RotateCcw size={13} />
-            <span>Reset</span>
-          </button>
-
-          {/* Assemble Button */}
-          <button
-            onClick={() => handleAssemble()}
-            style={{
-              flex: 1.1, minWidth: 0,
-              background: isDirty ? '#ea580c' : '#374151', color: 'white', border: 'none', borderRadius: '5px',
-              fontSize: '11.5px', fontWeight: 600, padding: '7px 4px', cursor: 'pointer',
-              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px',
-              boxShadow: isDirty ? '0 0 8px rgba(234, 88, 12, 0.4)' : 'none'
-            }}
-            title="Assemble MPASM code and load into CPU memory"
-          >
-            <Cpu size={13} />
-            <span>Assemble{isDirty ? ' *' : ''}</span>
-          </button>
-
-          {/* Export HEX */}
-          <button
-            onClick={handleExportHex}
-            style={{
-              flex: 1, minWidth: 0,
-              background: '#1f2937', color: 'var(--fg-main)', border: '1px solid var(--border)', borderRadius: '5px',
-              fontSize: '11.5px', fontWeight: 600, padding: '7px 4px', cursor: 'pointer',
-              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px'
-            }}
-            title="Download compiled Intel HEX file"
-          >
-            <Download size={13} />
-            <span>HEX</span>
-          </button>
-        </div>
-
-        {/* Row 2: Example and Speed Selectors */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%' }}>
-          {/* Example Selector */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11px', color: 'var(--fg-muted)', flex: 1.2, minWidth: 0 }}>
-            <BookOpen size={13} style={{ color: 'var(--accent-blue)', flexShrink: 0 }} />
-            <span style={{ flexShrink: 0 }}>Demo:</span>
-            <select
-              value={selectedExample}
-              onChange={(e) => handleSelectExample(e.target.value)}
-              style={{
-                width: '100%', minWidth: 0,
-                background: 'var(--bg-input)', color: 'var(--fg-main)', border: '1px solid var(--border)',
-                borderRadius: '4px', padding: '4px 6px', fontSize: '11px', outline: 'none', cursor: 'pointer',
-                textOverflow: 'ellipsis'
-              }}
-            >
-              <option value="01_blink.asm">Blink.asm (LED Blink)</option>
-              <option value="02_counter.asm">Counter.asm (8-bit Binary Counter)</option>
-              <option value="03_chaser.asm">Chaser.asm (Knight Rider Chaser)</option>
-              <option value="04_button_led.asm">Button_LED.asm (Push Button Input)</option>
-              <option value="06_course_blink.asm">Slow_Blink.asm (Slow 500ms Blink)</option>
-            </select>
-          </div>
-
-          {/* Speed Selector */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11px', color: 'var(--fg-muted)', flex: 1, minWidth: 0 }}>
-            <Gauge size={13} style={{ color: 'var(--accent-yellow)', flexShrink: 0 }} />
-            <span style={{ flexShrink: 0 }}>Speed:</span>
-            <select
-              value={speedHz}
-              onChange={(e) => setSpeedHz(parseInt(e.target.value, 10))}
-              style={{
-                width: '100%', minWidth: 0,
-                background: 'var(--bg-input)', color: 'var(--fg-main)', border: '1px solid var(--border)',
-                borderRadius: '4px', padding: '4px 6px', fontSize: '11px', outline: 'none', cursor: 'pointer'
-              }}
-            >
-              <option value="10">10 Hz (Slow)</option>
-              <option value="60">60 Hz (Trace)</option>
-              <option value="500">500 Hz (Fast)</option>
-              <option value="10000">10 kHz (High)</option>
-              <option value="500000">500 kHz (4MHz Real-Time)</option>
-              <option value="1000000">1 MHz (Turbo)</option>
-            </select>
-          </div>
-        </div>
+        {/* Reset */}
+        <button
+          onClick={handleReset}
+          style={{
+            flex: 1, minWidth: 0,
+            background: '#4b5563', color: 'white', border: 'none', borderRadius: '5px',
+            fontSize: '11.5px', fontWeight: 600, padding: '7px 4px', cursor: 'pointer',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px'
+          }}
+          title="Reset CPU to PC=0x0000"
+        >
+          <RotateCcw size={13} />
+          <span>Reset</span>
+        </button>
       </div>
 
       {/* Mobile Tab Bar (Visible on mobile/tablets < 860px) */}
